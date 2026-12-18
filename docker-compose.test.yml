@@ -1,0 +1,16 @@
+# Local IMAP/SMTP server for the end-to-end tests:
+#   docker compose -f docker-compose.test.yml up -d
+#   TEST_MAIL=1 cargo test
+services:
+  greenmail:
+    image: greenmail/standalone:2.1.18
+    environment:
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.smtp
+        -Dgreenmail.setup.test.imap
+        -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.users=owner:mailbox-secret@example.test,friend:friend-secret@example.test
+        -Dgreenmail.users.login=email
+    ports:
+      - "127.0.0.1:3025:3025"
+      - "127.0.0.1:3143:3143"

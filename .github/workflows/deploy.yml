@@ -1,0 +1,96 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two applies against the same state.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to Scaleway
+    # Stays skipped until the repository is configured (see README).
+    if: vars.TF_STATE_BUCKET != ''
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
+      SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+      SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID }}
+      SCW_DEFAULT_ORGANIZATION_ID: ${{ secrets.SCW_DEFAULT_ORGANIZATION_ID }}
+      # The state bucket is S3 compatible and uses the same API key.
+      AWS_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_KEY }}
+      TF_IN_AUTOMATION: "1"
+      TF_INPUT: "0"
+      TF_VAR_image_tag: ${{ github.sha }}
+      TF_VAR_mail_user: ${{ vars.MAIL_USER }}
+      TF_VAR_mail_from_name: ${{ vars.MAIL_FROM_NAME }}
+      TF_VAR_custom_domain: ${{ vars.CUSTOM_DOMAIN }}
+      TF_VAR_mail_password: ${{ secrets.MAIL_PASSWORD }}
+      TF_VAR_auth_password_hash: ${{ secrets.AUTH_PASSWORD_HASH }}
+      TF_VAR_signing_key: ${{ secrets.SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_wrapper: false
+
+      - name: Init
+        working-directory: infra
+        run: tofu init -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+
+      - name: Optional settings
+        run: |
+          # Empty GitHub variables must not override the defaults.
+          if [ -n "${{ vars.IMAP_HOST }}" ]; then echo "TF_VAR_imap_host=${{ vars.IMAP_HOST }}" >> "$GITHUB_ENV"; fi
+          if [ -n "${{ vars.SMTP_HOST }}" ]; then echo "TF_VAR_smtp_host=${{ vars.SMTP_HOST }}" >> "$GITHUB_ENV"; fi
+          if [ -n "${{ vars.SEND_ENABLED }}" ]; then echo "TF_VAR_send_enabled=${{ vars.SEND_ENABLED }}" >> "$GITHUB_ENV"; fi
+          if [ -n "${{ vars.TOKEN_GENERATION }}" ]; then echo "TF_VAR_token_generation=${{ vars.TOKEN_GENERATION }}" >> "$GITHUB_ENV"; fi
+
+      - name: Create the registry
+        id: registry
+        working-directory: infra
+        run: |
+          tofu apply -auto-approve -target=scaleway_registry_namespace.main
+          echo "endpoint=$(tofu output -raw registry_endpoint)" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to the registry
+        run: echo "$SCW_SECRET_KEY" | docker login "${{ steps.registry.outputs.endpoint }}" -u nologin --password-stdin
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.registry.outputs.endpoint }}/fun-with-imap:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Deploy
+        working-directory: infra
+        run: |
+          # The server must know its public URL, which Scaleway only assigns
+          # when the container is created: apply, read it back, apply again
+          # if it changed (first deploy only).
+          before="$(tofu output -raw public_url 2>/dev/null || true)"
+          tofu apply -auto-approve -var "public_url=${before}"
+          after="$(tofu output -raw public_url)"
+          if [ "$before" != "$after" ]; then
+            tofu apply -auto-approve -var "public_url=${after}"
+          fi
+          {
+            echo "### Deployed"
+            echo "Connector URL: \`$(tofu output -raw connector_url)\`"
+            echo "Default domain (CNAME target): \`$(tofu output -raw default_domain)\`"
+          } >> "$GITHUB_STEP_SUMMARY"

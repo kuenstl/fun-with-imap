@@ -1,0 +1,6 @@
+target
+.git
+.github
+infra
+tests
+*.md
