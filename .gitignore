@@ -1,0 +1,12 @@
+/target
+.env
+.env.*
+!.env.example
+
+# OpenTofu / Terraform
+infra/.terraform/
+infra/*.tfstate
+infra/*.tfstate.*
+infra/*.tfvars
+!infra/*.tfvars.example
+infra/tfplan
