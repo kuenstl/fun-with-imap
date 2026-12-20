@@ -114,7 +114,8 @@ fi
 az role assignment create --assignee "$CLIENT_ID" --role Contributor \
   --scope "/subscriptions/$SUB_ID/resourceGroups/$RG" -o none
 
-# GitHub: the environment (main branch only) and plain variables. No secrets.
+# GitHub: the environment (main branch only) and plain repository variables
+# (the deploy job's `if` cannot see environment variables). No secrets.
 gh api -X PUT "repos/$REPO/environments/production" --input - -o /dev/null <<'JSON'
 {"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
 JSON
@@ -122,7 +123,7 @@ gh api -X POST "repos/$REPO/environments/production/deployment-branch-policies" 
   -f name=main -f type=branch -o /dev/null 2>/dev/null || true
 for kv in "AZURE_CLIENT_ID=$CLIENT_ID" "AZURE_TENANT_ID=$TENANT_ID" "AZURE_SUBSCRIPTION_ID=$SUB_ID" \
           "AZURE_RESOURCE_GROUP=$RG" "AZURE_CONTAINER_APP=$APP"; do
-  gh variable set "${kv%%=*}" --env production --repo "$REPO" --body "${kv#*=}"
+  gh variable set "${kv%%=*}" --repo "$REPO" --body "${kv#*=}"
 done
 
 echo "Connector URL: https://$APP.$DOMAIN/mcp"

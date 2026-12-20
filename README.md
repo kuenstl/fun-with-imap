@@ -77,7 +77,7 @@ The script creates the resource group, the Container Apps environment and the ap
 secrets (a new `SIGNING_KEY` unless you set one; a new key signs everyone out). It also creates
 the deploy identity: an Entra app that GitHub's `production` environment may use through OIDC,
 with Contributor on the resource group only. Finally it creates that environment (deploys from
-`main` only) and sets its plain variables; no secret is stored in GitHub. Re-run it to change
+`main` only) and sets plain repository variables; no secret is stored in GitHub. Re-run it to change
 settings, e.g. `SEND_ENABLED=true`.
 
 ### 3. Deploy and connect
