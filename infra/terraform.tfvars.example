@@ -1,9 +1,0 @@
-# Copy to terraform.tfvars for manual runs. In CI these come from GitHub
-# variables and secrets (see README). Never commit real values.
-image_tag = "latest"
-mail_user = "you@example.at"
-# custom_domain = "mail-mcp.example.at"
-
-mail_password      = ""
-auth_password_hash = ""
-signing_key        = ""

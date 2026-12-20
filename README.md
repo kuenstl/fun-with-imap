@@ -1,11 +1,11 @@
 # fun-with-imap
 
 A remote [MCP](https://modelcontextprotocol.io) server, written in Rust, that connects the Claude app to one
-IMAP/SMTP mailbox (built for World4You, works with any standard provider). It runs as a
-Scaleway Serverless Container, scales to zero when idle and needs no database.
+IMAP/SMTP mailbox (built for World4You, works with any standard provider). It runs as an
+Azure Container App, scales to zero when idle and needs no database.
 
 ```
-Claude app ──HTTPS, OAuth bearer──> Scaleway Serverless Container (this server)
+Claude app ──HTTPS, OAuth bearer──> Azure Container App (this server)
                                       ├─ IMAP 993 (TLS)      ──> imap.world4you.com
                                       └─ SMTP 587 (STARTTLS) ──> smtp.world4you.com
 ```
@@ -42,76 +42,61 @@ Messages are addressed by folder and UID. Sending attachments and HTML mail is n
   - keep tool approval for `send_message`, `delete_messages` and `move_messages` set to "ask" in Claude;
   - set `SEND_ENABLED=false` if you only want reading and drafting;
   - sending is capped at `SEND_RATE_PER_HOUR` (default 20) per running instance.
-- **Secrets.** The mailbox password, password hash and signing key are Scaleway secret environment
-  variables. They also end up in the OpenTofu state, so keep the state bucket private.
+- **Secrets.** The mailbox password, password hash and signing key are Container App secrets in
+  Azure. They are never stored in GitHub; the deploy workflow only changes the image.
 
-## Deploy to Scaleway
+## Deploy to Azure
 
-Deployment is OpenTofu (`infra/`) driven by GitHub Actions (`.github/workflows/deploy.yml`) on
-every push to `main`. The deploy job stays skipped until the `TF_STATE_BUCKET` variable exists.
+The server runs as an Azure Container App on the Consumption plan: 0.25 vCPU, 0.5 GiB, scale
+to zero, no Log Analytics workspace and no Azure Container Registry (the image is on
+`ghcr.io`). For one user this stays within the monthly free grant of the subscription, so it
+should cost nothing. Pushes to `main` deploy through GitHub Actions
+(`.github/workflows/deploy.yml`); the job stays skipped until `AZURE_CONTAINER_APP` is set.
 
-### 1. Scaleway, once
-
-1. Create an API key (IAM) that may manage Serverless Containers, Container Registry and Object
-   Storage in your project.
-2. Create a private Object Storage bucket in `fr-par` for the OpenTofu state.
-
-### 2. Create the app secrets
+### 1. Secrets
 
 ```sh
-# Owner password for the consent page (12+ characters). Prints the hash to store.
-cargo run --release -- hash-password      # type the password, then Enter and Ctrl-D
-
-# Signing key
-openssl rand -base64 48
+cp .env.example .env
+# Owner password for the consent page (12+ characters); paste the printed hash into .env,
+# in single quotes.
+read -rsp 'Owner password: ' PW; echo; printf '%s' "$PW" | cargo run --release -- hash-password; unset PW
 ```
 
-### 3. GitHub repository settings
+Fill in `MAIL_USER`, `MAIL_PASSWORD` (single quotes if it contains `$`, `!`, spaces ...) and
+`AUTH_PASSWORD_HASH`.
 
-Create an environment named `production` (Settings → Environments) and add:
+### 2. Azure and GitHub, once
 
-| Kind | Name | Value |
-|---|---|---|
-| Variable | `TF_STATE_BUCKET` | Name of the state bucket |
-| Variable | `MAIL_USER` | Mailbox login, usually the full address |
-| Variable | `MAIL_FROM_NAME` | Optional display name for sent mail |
-| Variable | `CUSTOM_DOMAIN` | Optional, e.g. `mail-mcp.example.at` (see below) |
-| Variable | `IMAP_HOST`, `SMTP_HOST` | Optional; default `imap.world4you.com` / `smtp.world4you.com` |
-| Variable | `SEND_ENABLED` | Optional; `false` turns sending off |
-| Variable | `TOKEN_GENERATION` | Optional; increase to revoke all tokens |
-| Secret | `SCW_ACCESS_KEY`, `SCW_SECRET_KEY` | Scaleway API key |
-| Secret | `SCW_DEFAULT_PROJECT_ID`, `SCW_DEFAULT_ORGANIZATION_ID` | Scaleway project and organization |
-| Secret | `MAIL_PASSWORD` | Mailbox password |
-| Secret | `AUTH_PASSWORD_HASH` | Output of `hash-password` |
-| Secret | `SIGNING_KEY` | The random signing key |
+```sh
+az login && gh auth login
+set -a; . ./.env; set +a
+SUBSCRIPTION=<subscription name or id> scripts/azure-setup.sh
+```
 
-Check the mail host names in the World4You control panel (E-Mail → mail client settings); the
-defaults here are the commonly documented ones and were not verified against your account.
+The script creates the resource group, the Container Apps environment and the app with its
+secrets (a new `SIGNING_KEY` unless you set one; a new key signs everyone out). It also creates
+the deploy identity: an Entra app that GitHub's `production` environment may use through OIDC,
+with Contributor on the resource group only. Finally it creates that environment (deploys from
+`main` only) and sets its plain variables; no secret is stored in GitHub. Re-run it to change
+settings, e.g. `SEND_ENABLED=true`.
 
-### 4. Deploy and connect
+### 3. Deploy and connect
 
-Push to `main` (or run the *Deploy* workflow manually). The run summary shows the connector URL,
-`https://<container domain>/mcp`.
+Push to `main` (or run the *Deploy* workflow). After the first run, make the
+`fun-with-imap` package on GitHub public (Package settings → Change visibility) so Azure can
+pull it; the image contains no secrets. The run summary shows the connector URL,
+`https://<app>.<environment domain>/mcp`.
 
 In Claude: Settings → Connectors → Add custom connector, paste the URL, then sign in with the
-owner password on the consent page.
+owner password on the consent page. Connectors belong to your account, so the connector then
+also works in the Claude mobile app.
 
-### Custom domain (optional)
+### Notes
 
-1. Deploy once and note the *default domain* from the run summary.
-2. Create a CNAME record for your hostname pointing at it (for a World4You domain: in the DNS
-   settings of the control panel).
-3. Set the `CUSTOM_DOMAIN` variable and run the Deploy workflow again. Add the connector with the
-   custom domain; a connector added under the old URL has to be removed and added again.
-
-### Notes on the platform
-
-- Scaleway blocks outbound ports 25 and 465 from serverless, so SMTP uses 587 with STARTTLS.
-  Port 587 is not on Scaleway's blocked list, but this was not tested from Scaleway itself. If
-  sending fails after deployment while reading works, this is the first thing to check.
-- With `min_scale = 0` the first request after an idle period pays a cold start plus an IMAP
+- Azure blocks outbound port 25 only; SMTP uses 587 with STARTTLS.
+- With scale to zero the first request after an idle period pays a cold start plus an IMAP
   login (a few seconds).
-- The container gets 140 mvCPU and 256 MB; adjust in `infra/main.tf`.
+- Logs: `az containerapp logs show -g rg-fun-with-imap -n fun-with-imap --follow`.
 
 ## Configuration
 
@@ -158,4 +143,4 @@ Layout:
 - `src/mail/` – IMAP session handling, search-query building, MIME rendering, SMTP
 - `src/service.rs` – reply and draft logic
 - `src/mcp.rs` – the tool definitions
-- `infra/` – OpenTofu for Scaleway
+- `scripts/azure-setup.sh` – one-time Azure and GitHub setup

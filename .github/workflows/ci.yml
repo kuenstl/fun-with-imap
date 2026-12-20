@@ -57,15 +57,9 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  infra:
-    name: Validate infrastructure
+  scripts:
+    name: Check shell scripts
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: infra
     steps:
       - uses: actions/checkout@v4
-      - uses: opentofu/setup-opentofu@v1
-      - run: tofu fmt -check -diff
-      - run: tofu init -backend=false -input=false
-      - run: tofu validate
+      - run: shellcheck scripts/*.sh

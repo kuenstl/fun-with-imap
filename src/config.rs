@@ -22,7 +22,7 @@ pub enum ImapTls {
 pub enum SmtpTls {
     /// STARTTLS (port 587).
     StartTls,
-    /// Implicit TLS (port 465). Blocked on Scaleway serverless.
+    /// Implicit TLS (port 465).
     Tls,
     /// Plain text. Only for local test servers.
     None,
