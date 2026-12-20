@@ -103,13 +103,19 @@ if [[ -z "$CLIENT_ID" ]]; then
   CLIENT_ID="$(az ad app create --display-name "$SP_NAME" --query appId -o tsv)"
   az ad sp create --id "$CLIENT_ID" -o none
 fi
-if ! az ad app federated-credential list --id "$CLIENT_ID" --query "[?name=='github-production']" -o tsv | grep -q .; then
-  az ad app federated-credential create --id "$CLIENT_ID" --parameters "{
-    \"name\": \"github-production\",
-    \"issuer\": \"https://token.actions.githubusercontent.com\",
-    \"subject\": \"repo:$REPO:environment:production\",
-    \"audiences\": [\"api://AzureADTokenExchange\"]
-  }" -o none
+# GitHub's OIDC subject names owner and repository with their numeric IDs.
+SUBJECT="$(gh api "repos/$REPO" -q '"repo:\(.owner.login)@\(.owner.id)/\(.name)@\(.id):environment:production"')"
+CRED="{
+  \"name\": \"github-production\",
+  \"issuer\": \"https://token.actions.githubusercontent.com\",
+  \"subject\": \"$SUBJECT\",
+  \"audiences\": [\"api://AzureADTokenExchange\"]
+}"
+CRED_ID="$(az ad app federated-credential list --id "$CLIENT_ID" --query "[?name=='github-production'].id" -o tsv)"
+if [[ -z "$CRED_ID" ]]; then
+  az ad app federated-credential create --id "$CLIENT_ID" --parameters "$CRED" -o none
+else
+  az ad app federated-credential update --id "$CLIENT_ID" --federated-credential-id "$CRED_ID" --parameters "$CRED" -o none
 fi
 az role assignment create --assignee "$CLIENT_ID" --role Contributor \
   --scope "/subscriptions/$SUB_ID/resourceGroups/$RG" -o none
